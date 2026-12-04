@@ -18,7 +18,7 @@ jobs:
           getconf GNU_LIBC_VERSION | tee /out/glibc.txt
           test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.34"
           dnf -y --releasever=latest --setopt=gpgcheck=1 install spal-release
-          dnf -y --releasever=latest --setopt=gpgcheck=1 install dnf-plugins-core tesseract tesseract-langpack-ara tesseract-langpack-eng poppler-utils python3 binutils
+          dnf -y --releasever=latest --setopt=gpgcheck=1 install dnf-plugins-core tesseract tesseract-langpack-ara tesseract-langpack-eng poppler-utils python3 binutils pango dejavu-sans-fonts
           mkdir -p /out/rpms
           dnf --releasever=latest download --resolve --alldeps --destdir=/out/rpms tesseract tesseract-langpack-ara tesseract-langpack-eng poppler-utils
           rpm -K /out/rpms/*.rpm | tee /out/signatures.txt
@@ -49,12 +49,36 @@ jobs:
           tesseract /tmp/test.png /out/ocr -l eng --psm 6
           grep -F 'Invoice 12345' /out/ocr.txt
           dnf --releasever=latest updateinfo list --security > /out/security.txt
+          pango-view --no-display --font="DejaVu Sans 42" --margin=30 --text="مرحبا بالعالم" --output=/out/arabic.png
+          tesseract /out/arabic.png /out/arabic-ocr -l ara --psm 7
+          python3 - <<'PY'
+          from pathlib import Path
+          import unicodedata
+          def normalize(s):
+              return ''.join(c for c in unicodedata.normalize('NFKC',s) if not c.isspace() and unicodedata.category(c) not in ('Mn','Cf'))
+          expected=normalize("مرحبا بالعالم")
+          actual=normalize(Path('/out/arabic-ocr.txt').read_text())
+          assert actual == expected, repr(actual)
+          print("Arabic OCR smoke test passed")
+          PY
           cd /out
-          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root=Path('/out')
+          with (root/'SHA256SUMS').open('w') as manifest:
+              for p in sorted(root.rglob('*')):
+                  if p.is_file() and p.name != 'SHA256SUMS':
+                      with p.open('rb') as f:
+                          h=hashlib.sha256()
+                          for b in iter(lambda:f.read(1048576),b''): h.update(b)
+                      manifest.write(h.hexdigest()+'  '+str(p.relative_to(root))+'\n')
+          PY
+          sha256sum -c SHA256SUMS
           AL
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-media-rpms
           path: out/
-          retention-days: 1
+          retention-days: 7
