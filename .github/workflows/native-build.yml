@@ -49,23 +49,32 @@ jobs:
           tesseract /tmp/test.png /out/ocr -l eng --psm 6
           grep -F 'Invoice 12345' /out/ocr.txt
           dnf --releasever=latest updateinfo list --security > /out/security.txt
-          pango-view --no-display --font="DejaVu Sans 42" --margin=30 --text="مرحبا بالعالم" --output=/out/arabic.png
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          python3 - <<'PY'
+          from pathlib import Path
+          Path('/tmp/arabic.txt').write_text("\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645", encoding='utf-8')
+          PY
+          pango-view --no-display --font="DejaVu Sans 42" --margin=30 --output=/out/arabic.png /tmp/arabic.txt
           tesseract /out/arabic.png /out/arabic-ocr -l ara --psm 7
           python3 - <<'PY'
           from pathlib import Path
           import unicodedata
           def normalize(s):
               return ''.join(c for c in unicodedata.normalize('NFKC',s) if not c.isspace() and unicodedata.category(c) not in ('Mn','Cf'))
-          expected=normalize("مرحبا بالعالم")
-          actual=normalize(Path('/out/arabic-ocr.txt').read_text())
+          expected=normalize(Path("/tmp/arabic.txt").read_text(encoding="utf-8"))
+          actual=normalize(Path('/out/arabic-ocr.txt').read_text(encoding='utf-8'))
           assert actual == expected, repr(actual)
           print("Arabic OCR smoke test passed")
           PY
-          cd /out
+          AL
+      - name: Generate and verify package checksums independently
+        if: always()
+        run: |
+          cd out
           python3 - <<'PY'
           import hashlib
           from pathlib import Path
-          root=Path('/out')
+          root=Path('.')
           with (root/'SHA256SUMS').open('w') as manifest:
               for p in sorted(root.rglob('*')):
                   if p.is_file() and p.name != 'SHA256SUMS':
@@ -75,7 +84,6 @@ jobs:
                       manifest.write(h.hexdigest()+'  '+str(p.relative_to(root))+'\n')
           PY
           sha256sum -c SHA256SUMS
-          AL
       - uses: actions/upload-artifact@v4
         if: always()
         with:
