@@ -1,0 +1,43 @@
+name: Missing SymPy dependency and CPU security scan
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: ['.github/workflows/sympy-cpu-audit.yml']
+permissions:
+  contents: read
+jobs:
+  dependency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Acquire only missing official dependency
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          python - <<'PY'
+          import urllib.request,json,hashlib,pathlib
+          info=json.load(urllib.request.urlopen('https://pypi.org/pypi/sympy/1.14.0/json'))
+          f=next(x for x in info['urls'] if x['filename']=='sympy-1.14.0-py3-none-any.whl')
+          b=urllib.request.urlopen(f['url']).read()
+          assert hashlib.sha256(b).hexdigest()==f['digests']['sha256']
+          pathlib.Path('audit',f['filename']).write_bytes(b)
+          pathlib.Path('audit/sympy-source.json').write_text(json.dumps(f,indent=2))
+          PY
+      - name: Exact CPU candidate security scan
+        run: |
+          set -euo pipefail
+          printf 'torch==2.13.0\nsympy==1.14.0\nmpmath==1.3.0\nfilelock==4.3.2\ntyping-extensions==4.16.0\nsetuptools==80.9.0\nnetworkx==3.7\njinja2==3.1.6\nfsspec==2026.9.0\nmarkupsafe==3.0.4\n' > audit/requirements.txt
+          docker pull ghcr.io/google/osv-scanner:latest
+          docker image inspect ghcr.io/google/osv-scanner:latest --format '{{index .RepoDigests 0}}' > audit/scanner-image.txt
+          set +e
+          docker run --rm -v "$PWD/audit:/audit" ghcr.io/google/osv-scanner:latest scan source --lockfile=/audit/requirements.txt --format=json > audit/osv.json 2>audit/osv.log
+          code=$?
+          set -e
+          echo "$code" > audit/exit.txt
+          test "$code" = 0 || test "$code" = 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sympy-cpu-audit
+          path: audit/
+          retention-days: 3
