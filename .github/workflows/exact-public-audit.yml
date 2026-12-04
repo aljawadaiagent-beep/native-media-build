@@ -1,0 +1,341 @@
+name: Exact public dependency audit
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: ['.github/workflows/exact-public-audit.yml']
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Scan exact public Python versions (no install)
+        run: |
+          mkdir -p audit
+          cat > audit/requirements.txt <<'EOF'
+          anyio==4.16.0
+          autocommand==2.2.2
+          backports.tarfile==1.2.0
+          certifi==2026.11.20
+          charset-normalizer==3.5.3
+          click==8.5.1
+          cloudpickle==3.1.3
+          et-xmlfile==2.0.0
+          filelock==4.3.2
+          flatbuffers==25.12.19
+          fsspec==2026.9.0
+          h11==0.16.0
+          hf-xet==1.8.0
+          httpcore2==2.17.0
+          httpx2==2.17.0
+          huggingface-hub==2.5.0
+          idna==3.20
+          importlib-metadata==8.0.0
+          inflect==7.3.1
+          jaraco.collections==5.1.0
+          jaraco.context==5.3.0
+          jaraco.functools==4.0.1
+          jaraco.text==3.12.1
+          jinja2==3.1.6
+          joblib==1.6.0
+          llvmlite==0.50.0
+          markupsafe==3.0.4
+          more-itertools==10.3.0
+          more-itertools==11.2.1
+          mpmath==1.3.0
+          networkx==3.7
+          numba==0.68.1
+          numpy==2.2.6
+          numpy==2.3.5
+          onnxruntime==1.32.0
+          openai-whisper==20250625
+          openpyxl==3.1.5
+          packaging==24.2
+          packaging==26.4
+          pandas==2.2.3
+          pillow==12.3.0
+          pip==26.2.2
+          platformdirs==4.2.2
+          protobuf==7.36.2
+          python-dateutil==4.0.0
+          pytz==2026.6
+          pyyaml==6.0.4
+          regex==2026.11.30
+          requests==2.34.2
+          scikit-learn==1.8.0
+          scipy==1.17.0
+          setuptools==80.9.0
+          sympy==1.13.1
+          threadpoolctl==3.8.0
+          tiktoken==0.14.0
+          tokenizers==0.23.3
+          tomli==2.0.1
+          torch==2.6.0+cpu
+          tqdm==4.70.1
+          truststore==0.10.5
+          typeguard==4.3.0
+          typing-extensions==4.12.2
+          typing-extensions==4.16.0
+          tzdata==2026.6
+          urllib3==2.8.0
+          wheel==0.45.1
+          zipp==3.19.2
+          EOF
+          docker pull ghcr.io/google/osv-scanner:latest
+          docker image inspect ghcr.io/google/osv-scanner:latest --format '{{index .RepoDigests 0}}' > audit/osv-image.txt
+          set +e
+          docker run --rm -v "$PWD/audit:/audit" ghcr.io/google/osv-scanner:latest scan source --lockfile=/audit/requirements.txt --format=json > audit/osv-python.json 2>audit/osv-python.log
+          code=$?
+          echo "$code" > audit/osv-exit.txt
+          cat audit/osv-python.log
+          test "$code" = 0 || test "$code" = 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-python-audit
+          path: audit/
+          retention-days: 3
+  rpm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify missing RPMs in official AL2023
+        run: |
+          mkdir -p audit
+          cat > audit/missing.txt <<'EOF'
+          giflib-5.2.1-9.amzn2023.0.4.x86_64
+          leptonica-1.85.0-7.4.spal2023.x86_64
+          tesseract-5.5.1-3.8.spal2023.x86_64
+          tesseract-common-5.5.1-3.8.spal2023.noarch
+          tesseract-langpack-ara-4.1.0-11.5.spal2023.noarch
+          tesseract-langpack-eng-4.1.0-11.5.spal2023.noarch
+          tesseract-libs-5.5.1-3.8.spal2023.x86_64
+          tesseract-tessdata-doc-4.1.0-11.5.spal2023.noarch
+          EOF
+          cat > audit/all-rpm.txt <<'EOF'
+          alternatives-1.15-2.amzn2023.0.2.x86_64
+          amazon-linux-repo-cdn-2023.12.20261127-0.amzn2023.noarch
+          audit-libs-3.1.5-1.amzn2023.0.2.x86_64
+          basesystem-11-11.amzn2023.0.2.noarch
+          bash-5.2.15-1.amzn2023.0.2.x86_64
+          bzip2-libs-1.0.8-6.amzn2023.0.2.x86_64
+          ca-certificates-2025.2.76-1.0.amzn2023.0.5.noarch
+          cairo-1.18.0-4.amzn2023.0.3.x86_64
+          coreutils-8.32-30.amzn2023.0.5.x86_64
+          coreutils-common-8.32-30.amzn2023.0.5.x86_64
+          cracklib-2.9.6-27.amzn2023.0.2.x86_64
+          crypto-policies-20260224-1.gitea0f072.amzn2023.0.6.noarch
+          crypto-policies-scripts-20260224-1.gitea0f072.amzn2023.0.6.noarch
+          cryptsetup-libs-2.6.1-1.amzn2023.0.1.x86_64
+          curl-8.21.0-5.amzn2023.0.5.x86_64
+          cyrus-sasl-lib-2.1.27-18.amzn2023.0.4.x86_64
+          dbus-1.12.28-1.amzn2023.0.1.x86_64
+          dbus-broker-32-1.amzn2023.0.2.x86_64
+          dbus-common-1.12.28-1.amzn2023.0.1.noarch
+          device-mapper-1.02.185-1.amzn2023.0.6.x86_64
+          device-mapper-libs-1.02.185-1.amzn2023.0.6.x86_64
+          diffutils-3.8-1.amzn2023.0.2.x86_64
+          duktape-2.7.0-21.amzn2023.x86_64
+          elfutils-debuginfod-client-0.188-3.amzn2023.0.4.x86_64
+          elfutils-default-yama-scope-0.188-3.amzn2023.0.4.noarch
+          elfutils-libelf-0.188-3.amzn2023.0.4.x86_64
+          elfutils-libs-0.188-3.amzn2023.0.4.x86_64
+          expat-2.8.3-1.amzn2023.0.1.x86_64
+          filesystem-3.14-5.amzn2023.0.3.x86_64
+          fontconfig-2.13.94-2.amzn2023.0.2.x86_64
+          fonts-filesystem-2.0.5-12.amzn2023.0.2.noarch
+          freetype-2.13.2-5.amzn2023.0.2.x86_64
+          gawk-5.1.0-3.amzn2023.0.4.x86_64
+          gawk-all-langpacks-5.1.0-3.amzn2023.0.4.x86_64
+          gdbm-libs-1.19-2.amzn2023.0.2.x86_64
+          glib2-2.82.2-771.amzn2023.x86_64
+          glibc-2.34-231.amzn2023.0.6.x86_64
+          glibc-common-2.34-231.amzn2023.0.6.x86_64
+          glibc-doc-2.34-231.amzn2023.0.6.noarch
+          glibc-gconv-extra-2.34-231.amzn2023.0.6.x86_64
+          glibc-minimal-langpack-2.34-231.amzn2023.0.6.x86_64
+          gmp-6.2.1-2.amzn2023.0.2.x86_64
+          gnupg2-2.3.7-1.amzn2023.0.9.x86_64
+          gnupg2-smime-2.3.7-1.amzn2023.0.9.x86_64
+          gnutls-3.8.10-4.amzn2023.0.3.x86_64
+          google-noto-fonts-common-20240401-1.amzn2023.0.2.noarch
+          google-noto-sans-vf-fonts-20240401-1.amzn2023.0.2.noarch
+          gpgme-1.23.2-182.amzn2023.0.1.x86_64
+          gpgmepp-1.23.2-182.amzn2023.0.1.x86_64
+          graphite2-1.3.14-7.amzn2023.0.3.x86_64
+          grep-3.8-1.amzn2023.0.4.x86_64
+          gzip-1.12-1.amzn2023.0.1.x86_64
+          harfbuzz-7.0.0-2.amzn2023.0.2.x86_64
+          jbigkit-libs-2.1-21.amzn2023.0.2.x86_64
+          json-c-0.14-8.amzn2023.0.2.x86_64
+          keyutils-libs-1.6.3-1.amzn2023.0.2.x86_64
+          kmod-libs-29-2.amzn2023.0.6.x86_64
+          krb5-libs-1.21.3-8.amzn2023.0.2.x86_64
+          langpacks-core-font-en-3.0-21.amzn2023.0.4.noarch
+          lcms2-2.19-75.amzn2023.0.1.x86_64
+          libX11-1.8.10-2.amzn2023.0.3.x86_64
+          libX11-common-1.8.10-2.amzn2023.0.3.noarch
+          libXau-1.0.11-6.amzn2023.0.1.x86_64
+          libXext-1.3.6-1.amzn2023.0.1.x86_64
+          libXrender-0.9.11-6.amzn2023.0.2.x86_64
+          libacl-2.4.0-1.amzn2023.0.1.x86_64
+          libarchive-3.7.4-2.amzn2023.0.5.x86_64
+          libargon2-20171227-9.amzn2023.0.2.x86_64
+          libassuan-2.5.5-1.amzn2023.0.2.x86_64
+          libattr-2.5.1-3.amzn2023.0.2.x86_64
+          libblkid-2.37.4-1.amzn2023.0.7.x86_64
+          libbrotli-1.1.0-1.amzn2023.0.2.x86_64
+          libcap-2.73-1.amzn2023.0.8.x86_64
+          libcap-ng-0.8.2-4.amzn2023.0.2.x86_64
+          libcom_err-1.46.5-2.amzn2023.0.2.x86_64
+          libcurl-8.21.0-5.amzn2023.0.5.x86_64
+          libdb-5.3.28-49.amzn2023.0.2.x86_64
+          libeconf-0.7.9-1.amzn2023.0.1.x86_64
+          libfdisk-2.37.4-1.amzn2023.0.7.x86_64
+          libffi-3.4.4-1.amzn2023.0.1.x86_64
+          libgcc-14.2.1-7.amzn2023.0.3.x86_64
+          libgcrypt-1.10.2-1.amzn2023.0.3.x86_64
+          libgpg-error-1.42-1.amzn2023.0.2.x86_64
+          libidn2-2.3.2-1.amzn2023.0.5.x86_64
+          libjpeg-turbo-2.1.4-2.amzn2023.0.5.x86_64
+          libksba-1.6.3-1.amzn2023.0.2.x86_64
+          libmount-2.37.4-1.amzn2023.0.7.x86_64
+          libnghttp2-1.59.0-3.amzn2023.0.2.x86_64
+          libnghttp3-1.15.0-1.amzn2023.0.1.x86_64
+          libpng-1.6.37-10.amzn2023.0.13.x86_64
+          libpsl-0.21.5-1.amzn2023.0.1.x86_64
+          libpwquality-1.4.4-6.amzn2023.0.2.x86_64
+          libseccomp-2.5.3-1.amzn2023.0.2.x86_64
+          libsecret-0.21.4-3.amzn2023.0.1.x86_64
+          libselinux-3.4-5.amzn2023.0.2.x86_64
+          libselinux-utils-3.4-5.amzn2023.0.2.x86_64
+          libsemanage-3.4-5.amzn2023.0.2.x86_64
+          libsepol-3.4-3.amzn2023.0.3.x86_64
+          libsigsegv-2.13-2.amzn2023.0.2.x86_64
+          libsmartcols-2.37.4-1.amzn2023.0.7.x86_64
+          libssh-0.10.6-1.amzn2023.0.9.x86_64
+          libssh-config-0.10.6-1.amzn2023.0.9.noarch
+          libstdc++-14.2.1-7.amzn2023.0.3.x86_64
+          libtasn1-4.19.0-1.amzn2023.0.6.x86_64
+          libtiff-4.4.0-4.amzn2023.0.29.x86_64
+          libunistring-0.9.10-10.amzn2023.0.2.x86_64
+          libusbx-1.0.24-2.amzn2023.0.3.x86_64
+          libutempter-1.2.1-4.amzn2023.0.2.x86_64
+          libuuid-2.37.4-1.amzn2023.0.7.x86_64
+          libverto-0.3.2-1.amzn2023.0.2.x86_64
+          libwebp-1.2.4-1.amzn2023.0.6.x86_64
+          libxcb-1.17.0-1.amzn2023.0.1.x86_64
+          libxcrypt-4.4.33-7.amzn2023.x86_64
+          libxcrypt-compat-4.4.33-7.amzn2023.x86_64
+          libxkbcommon-1.6.0-2.amzn2023.0.1.x86_64
+          libxml2-2.10.4-1.amzn2023.0.22.x86_64
+          libzstd-1.5.5-1.amzn2023.0.1.x86_64
+          lua-libs-5.4.4-3.amzn2023.0.2.x86_64
+          lz4-libs-1.9.4-1.amzn2023.0.3.x86_64
+          mkpasswd-5.5.10-1.amzn2023.0.2.x86_64
+          mpfr-4.1.0-7.amzn2023.0.2.x86_64
+          ncurses-6.6-1.amzn2023.0.1.x86_64
+          ncurses-base-6.6-1.amzn2023.0.1.noarch
+          ncurses-libs-6.6-1.amzn2023.0.1.x86_64
+          nettle-3.10.1-1.amzn2023.0.1.x86_64
+          ngtcp2-1.21.0-1.amzn2023.0.2.x86_64
+          ngtcp2-crypto-ossl-1.21.0-1.amzn2023.0.2.x86_64
+          npth-1.6-6.amzn2023.0.2.x86_64
+          nspr-4.39.0-1.amzn2023.0.3.x86_64
+          nss-3.124.0-1.amzn2023.0.3.x86_64
+          nss-softokn-3.124.0-1.amzn2023.0.3.x86_64
+          nss-softokn-freebl-3.124.0-1.amzn2023.0.3.x86_64
+          nss-sysinit-3.124.0-1.amzn2023.0.3.x86_64
+          nss-util-3.124.0-1.amzn2023.0.3.x86_64
+          openjpeg2-2.5.2-5.amzn2023.0.1.x86_64
+          openldap-2.4.57-6.amzn2023.0.7.x86_64
+          openssl-fips-provider-latest-3.5.8-1.amzn2023.0.4.x86_64
+          openssl-libs-3.5.8-1.amzn2023.0.4.x86_64
+          p11-kit-0.24.1-2.amzn2023.0.3.x86_64
+          p11-kit-trust-0.24.1-2.amzn2023.0.3.x86_64
+          pam-1.5.1-8.amzn2023.0.8.x86_64
+          pcre2-10.40-1.amzn2023.0.5.x86_64
+          pcre2-syntax-10.40-1.amzn2023.0.5.noarch
+          pcsc-lite-1.9.1-1.amzn2023.0.4.x86_64
+          pcsc-lite-ccid-1.4.34-1.amzn2023.0.3.x86_64
+          pcsc-lite-libs-1.9.1-1.amzn2023.0.4.x86_64
+          pinentry-1.3.1-2.amzn2023.0.1.x86_64
+          pixman-0.43.4-1.amzn2023.0.4.x86_64
+          policycoreutils-3.4-6.amzn2023.0.3.x86_64
+          polkit-125-1.amzn2023.0.4.x86_64
+          polkit-libs-125-1.amzn2023.0.4.x86_64
+          polkit-pkla-compat-0.1-19.amzn2023.0.2.x86_64
+          poppler-24.08.0-1.amzn2023.0.1.x86_64
+          poppler-data-0.4.9-7.amzn2023.0.2.noarch
+          poppler-utils-24.08.0-1.amzn2023.0.1.x86_64
+          popt-1.18-6.amzn2023.0.2.x86_64
+          publicsuffix-list-dafsa-20260116-1.amzn2023.0.1.noarch
+          python-unversioned-command-3.9.25-1.amzn2023.0.11.noarch
+          python3-3.9.25-1.amzn2023.0.11.x86_64
+          python3-libs-3.9.25-1.amzn2023.0.11.x86_64
+          python3-pip-21.3.1-2.amzn2023.0.22.noarch
+          python3-pip-wheel-21.3.1-2.amzn2023.0.22.noarch
+          python3-setuptools-59.6.0-2.amzn2023.0.6.noarch
+          python3-setuptools-wheel-59.6.0-2.amzn2023.0.6.noarch
+          qrencode-libs-4.1.1-2.amzn2023.0.2.x86_64
+          readline-8.1-2.amzn2023.0.2.x86_64
+          rpm-4.16.1.3-29.amzn2023.0.10.x86_64
+          rpm-libs-4.16.1.3-29.amzn2023.0.10.x86_64
+          rpm-plugin-selinux-4.16.1.3-29.amzn2023.0.10.x86_64
+          sed-4.8-7.amzn2023.0.2.x86_64
+          selinux-policy-38.1.76-1.amzn2023.0.3.noarch
+          selinux-policy-targeted-38.1.76-1.amzn2023.0.3.noarch
+          setup-2.13.7-3.amzn2023.0.2.noarch
+          shadow-utils-4.9-12.amzn2023.0.4.x86_64
+          sqlite-libs-3.40.0-1.amzn2023.0.9.x86_64
+          system-release-2023.12.20261127-0.amzn2023.noarch
+          systemd-252.23-15.amzn2023.x86_64
+          systemd-libs-252.23-15.amzn2023.x86_64
+          systemd-networkd-252.23-15.amzn2023.x86_64
+          systemd-pam-252.23-15.amzn2023.x86_64
+          systemd-resolved-252.23-15.amzn2023.x86_64
+          tzdata-2026f-1.amzn2023.0.1.noarch
+          util-linux-2.37.4-1.amzn2023.0.7.x86_64
+          util-linux-core-2.37.4-1.amzn2023.0.7.x86_64
+          whois-nls-5.5.10-1.amzn2023.0.2.noarch
+          xkeyboard-config-2.41-1.amzn2023.0.1.noarch
+          xml-common-0.6.3-56.amzn2023.0.2.noarch
+          xz-libs-5.2.5-9.amzn2023.0.2.x86_64
+          zlib-1.2.11-33.amzn2023.0.6.x86_64
+          giflib-5.2.1-9.amzn2023.0.4.x86_64
+          leptonica-1.85.0-7.4.spal2023.x86_64
+          tesseract-5.5.1-3.8.spal2023.x86_64
+          tesseract-common-5.5.1-3.8.spal2023.noarch
+          tesseract-langpack-ara-4.1.0-11.5.spal2023.noarch
+          tesseract-langpack-eng-4.1.0-11.5.spal2023.noarch
+          tesseract-libs-5.5.1-3.8.spal2023.x86_64
+          tesseract-tessdata-doc-4.1.0-11.5.spal2023.noarch
+          EOF
+          docker run --rm -v "$PWD/audit:/audit" public.ecr.aws/amazonlinux/amazonlinux:2023 bash -c '
+            set -eu
+            dnf install -y dnf-plugins-core
+            dnf repolist --all
+            ls /etc/pki/rpm-gpg/
+            for k in /etc/pki/rpm-gpg/RPM-GPG-KEY-amazon-linux-2023*; do rpm --import "$k"; done
+            mkdir -p /audit/rpms
+            while IFS= read -r spec; do
+              dnf --enablerepo=amazonlinux-spal download --destdir /audit/rpms "$spec" >> /audit/download.log 2>&1 || echo "$spec" >> /audit/unavailable.txt
+            done < /audit/missing.txt
+            for f in /audit/rpms/*.rpm; do
+              [ -f "$f" ] || continue
+              rpmkeys --checksig -v "$f" >> /audit/signatures.txt 2>&1 || echo "$f" >> /audit/signature-failed.txt
+              rpm -qp --queryformat "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{LICENSE}\n" "$f" >> /audit/licenses.txt
+            done
+            (cd /audit/rpms && sha256sum *.rpm) > /audit/SHA256SUMS
+            dnf --enablerepo=amazonlinux-spal updateinfo list --all --security > /audit/advisories.txt || true
+          ' 2>&1 | tee audit/al2023.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-rpm-audit
+          path: |
+            audit/*.txt
+            audit/*.log
+            audit/SHA256SUMS
+          retention-days: 3
