@@ -1,0 +1,77 @@
+name: SPAL signature repair and isolated Pillow candidate
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: ['.github/workflows/remediation-public.yml']
+permissions:
+  contents: read
+jobs:
+  spal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify exact eight RPMs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          cat > audit/specs.txt <<'EOF'
+          giflib-5.2.1-9.amzn2023.0.4.x86_64
+          leptonica-1.85.0-7.4.spal2023.x86_64
+          tesseract-5.5.1-3.8.spal2023.x86_64
+          tesseract-common-5.5.1-3.8.spal2023.noarch
+          tesseract-langpack-ara-4.1.0-11.5.spal2023.noarch
+          tesseract-langpack-eng-4.1.0-11.5.spal2023.noarch
+          tesseract-libs-5.5.1-3.8.spal2023.x86_64
+          tesseract-tessdata-doc-4.1.0-11.5.spal2023.noarch
+          EOF
+          docker run --rm -v "$PWD/audit:/audit" public.ecr.aws/amazonlinux/amazonlinux:2023 bash -c '
+            set -euo pipefail
+            dnf install -y dnf-plugins-core spal-release
+            dnf config-manager --set-enabled amazonlinux-spal
+            rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-amazonlinux-spal
+            rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-amazon-linux-2023
+            mkdir -p /audit/rpms
+            while IFS= read -r spec; do
+              dnf download --destdir /audit/rpms "$spec"
+              test -f "/audit/rpms/$spec.rpm"
+              rpmkeys --checksig -v "/audit/rpms/$spec.rpm" | tee -a /audit/signatures.txt
+              rpm -qp --queryformat "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{LICENSE}\n" "/audit/rpms/$spec.rpm" >> /audit/licenses.txt
+            done < /audit/specs.txt
+            test "$(find /audit/rpms -name "*.rpm" | wc -l)" -eq 8
+            (cd /audit/rpms && sha256sum *.rpm) > /audit/SHA256SUMS
+          ' 2>&1 | tee audit/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spal-signatures-repair
+          path: |
+            audit/*.txt
+            audit/*.log
+            audit/SHA256SUMS
+          retention-days: 3
+  pillow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download official CPython 3.12 wheel and exercise image decoding
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          docker run --rm -v "$PWD/candidate:/candidate" public.ecr.aws/amazonlinux/amazonlinux:2023 bash -c '
+            set -euo pipefail
+            dnf install -y python3.12 python3.12-pip
+            python3.12 --version | tee /candidate/python-version.txt
+            python3.12 -m pip download --index-url https://pypi.org/simple --only-binary=:all: --no-deps Pillow==13.0.0 -d /candidate
+            python3.12 -m venv /tmp/pillow-test
+            /tmp/pillow-test/bin/pip install --no-index --no-deps /candidate/*.whl
+            /tmp/pillow-test/bin/python -c "from PIL import Image; import PIL,io; assert PIL.__version__ == \"13.0.0\"; im=Image.new(\"RGB\",(128,128),\"white\"); exec(\"for fmt in [\\\"PNG\\\",\\\"JPEG\\\",\\\"TIFF\\\",\\\"WEBP\\\"]:\\n b=io.BytesIO(); im.save(b,format=fmt); b.seek(0); out=Image.open(b); out.load(); assert out.size==(128,128); print(fmt,\\\"PASS\\\")\")" | tee /candidate/smoke.txt
+            (cd /candidate && sha256sum *.whl) > /candidate/SHA256SUMS
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pillow13-public-candidate
+          path: candidate/
+          retention-days: 3
