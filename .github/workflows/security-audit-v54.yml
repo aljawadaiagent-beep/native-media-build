@@ -1,0 +1,52 @@
+name: Public native dependency security audit
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: ['.github/workflows/security-audit-v54.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: AL2023 official container - RPM acquisition and signature verification
+        run: |
+          mkdir -p audit
+          docker pull public.ecr.aws/amazonlinux/amazonlinux:2023
+          docker image inspect public.ecr.aws/amazonlinux/amazonlinux:2023 --format '{{index .RepoDigests 0}}' > audit/image-digest.txt
+          docker run --rm -v "$PWD/audit:/audit" public.ecr.aws/amazonlinux/amazonlinux:2023 bash -c '
+            set -euo pipefail
+            cat /etc/os-release
+            dnf install -y dnf-plugins-core
+            dnf repolist --all
+            ls -l /etc/pki/rpm-gpg/
+            for k in /etc/pki/rpm-gpg/RPM-GPG-KEY-amazon-linux-2023*; do rpm --import "$k"; done
+            rpm -qa gpg-pubkey > /audit/trusted-keys.txt
+            mkdir -p /audit/rpms
+            dnf download --resolve --alldeps --destdir /audit/rpms glibc libgcc poppler poppler-utils
+            rpmkeys --checksig -v /audit/rpms/*.rpm > /audit/signatures.txt
+            rpm -qp --queryformat "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{LICENSE}\n" /audit/rpms/*.rpm > /audit/packages.txt
+            (cd /audit/rpms && sha256sum *.rpm) > /audit/SHA256SUMS
+            dnf updateinfo list --security > /audit/security.txt
+            dnf install -y poppler-utils
+            pdfinfo -v 2>&1
+            getconf GNU_LIBC_VERSION
+          ' 2>&1 | tee audit/al2023.log
+      - name: Trivy scan official base image
+        if: always()
+        run: |
+          mkdir -p audit
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/audit:/audit" aquasec/trivy:latest image --format json --output /audit/trivy-base.json public.ecr.aws/amazonlinux/amazonlinux:2023
+      - name: Publish audit logs as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-native-security-audit
+          path: |
+            audit/*.txt
+            audit/*.json
+            audit/*.log
+            audit/SHA256SUMS
+          retention-days: 3
