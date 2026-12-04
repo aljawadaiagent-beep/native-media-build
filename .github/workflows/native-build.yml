@@ -1,0 +1,60 @@
+name: Native media dependencies
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Resolve signed RPMs and test OCR and PDF
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker pull public.ecr.aws/amazonlinux/amazonlinux:2023
+          docker image inspect public.ecr.aws/amazonlinux/amazonlinux:2023 --format '{{json .RepoDigests}}' > out/image-digest.json
+          docker run --rm -i -v "$PWD/out:/out" public.ecr.aws/amazonlinux/amazonlinux:2023 bash -s <<'AL'
+          set -euo pipefail
+          getconf GNU_LIBC_VERSION | tee /out/glibc.txt
+          test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.34"
+          dnf -y --releasever=latest --setopt=gpgcheck=1 install spal-release
+          dnf -y --releasever=latest --setopt=gpgcheck=1 install dnf-plugins-core tesseract tesseract-langpack-ara tesseract-langpack-eng poppler-utils python3 binutils
+          mkdir -p /out/rpms
+          dnf --releasever=latest download --resolve --alldeps --destdir=/out/rpms tesseract tesseract-langpack-ara tesseract-langpack-eng poppler-utils
+          rpm -K /out/rpms/*.rpm | tee /out/signatures.txt
+          rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{LICENSE}\n' | sort > /out/packages.txt
+          tesseract --version
+          tesseract --list-langs | tee /out/languages.txt
+          grep -x ara /out/languages.txt
+          grep -x eng /out/languages.txt
+          for exe in tesseract pdftotext pdftoppm pdfinfo; do
+            ldd "$(command -v "$exe")" | tee "/out/$exe.ldd"
+            if grep -q 'not found' "/out/$exe.ldd"; then exit 1; fi
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          s=b'BT /F1 36 Tf 60 140 Td (Invoice 12345) Tj ET'
+          objs=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 240] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',b'<< /Length '+str(len(s)).encode()+b' >>\nstream\n'+s+b'\nendstream']
+          out=bytearray(b'%PDF-1.4\n'); offsets=[]
+          for i,obj in enumerate(objs,1):
+              offsets.append(len(out)); out.extend(str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n')
+          xref=len(out); out.extend(b'xref\n0 6\n0000000000 65535 f \n')
+          for off in offsets: out.extend(('%010d 00000 n \n'%off).encode())
+          out.extend(('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n'%xref).encode())
+          Path('/tmp/test.pdf').write_bytes(out)
+          PY
+          pdftotext /tmp/test.pdf /out/pdf-text.txt
+          grep -F 'Invoice 12345' /out/pdf-text.txt
+          pdftoppm -r 200 -png -singlefile /tmp/test.pdf /tmp/test
+          tesseract /tmp/test.png /out/ocr -l eng --psm 6
+          grep -F 'Invoice 12345' /out/ocr.txt
+          dnf --releasever=latest updateinfo list --security > /out/security.txt
+          cd /out
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          AL
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-media-rpms
+          path: out/
+          retention-days: 1
