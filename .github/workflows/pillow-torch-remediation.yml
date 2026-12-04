@@ -1,0 +1,83 @@
+name: Pillow rescan and CPU torch candidate
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: ['.github/workflows/pillow-torch-remediation.yml']
+permissions:
+  contents: read
+jobs:
+  rescan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Scan public exact versions
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          printf 'Pillow==13.0.0\n' > audit/requirements.txt
+          docker pull ghcr.io/google/osv-scanner:latest
+          docker image inspect ghcr.io/google/osv-scanner:latest --format '{{index .RepoDigests 0}}' > audit/scanner-image.txt
+          set +e
+          docker run --rm -v "$PWD/audit:/audit" ghcr.io/google/osv-scanner:latest scan source --lockfile=/audit/requirements.txt --format=json > audit/pillow.json 2>audit/pillow.log
+          code=$?
+          set -e
+          echo "$code" > audit/exit.txt
+          test "$code" = 0 || test "$code" = 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pillow13-rescan
+          path: audit/
+          retention-days: 3
+  torch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download official CPU wheel and verify published digest
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          python - <<'PY'
+          import urllib.request,html.parser,urllib.parse,hashlib,pathlib,json
+          class Links(html.parser.HTMLParser):
+              links=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a': self.links.extend(v for k,v in attrs if k=='href')
+          base='https://download.pytorch.org/whl/cpu/torch/'
+          parser=Links();parser.feed(urllib.request.urlopen(base).read().decode())
+          matches=[urllib.parse.urljoin(base,x) for x in parser.links if 'torch-2.13.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl' in urllib.parse.unquote(x)]
+          assert len(matches)==1,matches
+          url=matches[0];parts=urllib.parse.urlsplit(url);expected=urllib.parse.parse_qs(parts.fragment)['sha256'][0]
+          assert parts.scheme=='https' and parts.hostname in ('download.pytorch.org','download-r2.pytorch.org')
+          p=pathlib.Path('audit')/urllib.parse.unquote(parts.path.rsplit('/',1)[-1])
+          urllib.request.urlretrieve(url.split('#')[0],p)
+          with p.open('rb') as f: actual=hashlib.file_digest(f,'sha256').hexdigest()
+          assert actual==expected
+          import zipfile
+          with zipfile.ZipFile(p) as z:
+              meta=next(n for n in z.namelist() if n.endswith('.dist-info/METADATA'))
+              pathlib.Path('audit/METADATA.txt').write_bytes(z.read(meta))
+          pathlib.Path('audit/wheel.json').write_text(json.dumps(dict(url=url,sha256=actual,bytes=p.stat().st_size,filename=p.name),indent=2))
+          with p.open('rb') as f:
+              i=0
+              while b:=f.read(10*1024*1024):
+                  q=pathlib.Path('audit')/('torch.whl.part%04d'%i);q.write_bytes(b)
+                  with pathlib.Path('audit/SHA256SUMS').open('a') as out:out.write(hashlib.sha256(b).hexdigest()+'  '+q.name+'\n')
+                  i+=1
+          p.unlink()
+          PY
+      - name: Upload metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: torch213-metadata
+          path: |
+            audit/*.txt
+            audit/*.json
+            audit/SHA256SUMS
+          retention-days: 3
+      - name: Upload split public wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: torch213-wheel-parts
+          path: audit/torch.whl.part*
+          retention-days: 3
