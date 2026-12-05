@@ -1,0 +1,46 @@
+name: FFmpeg signed source candidate V54
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: [.github/workflows/ffmpeg-security-v54.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: amazonlinux:2023
+    steps:
+      - name: Build signed upstream source on target
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf install -y gcc gcc-c++ make binutils tar xz curl-minimal gnupg2 perl pkgconf-pkg-config
+          mkdir -p audit
+          curl -fsSLO https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+          curl -fsSLO https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz.asc
+          curl -fsSL https://ffmpeg.org/ffmpeg-devel.asc -o audit/ffmpeg-devel.asc
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --import audit/ffmpeg-devel.asc
+          gpg --batch --status-fd 1 --verify ffmpeg-7.1.6.tar.xz.asc ffmpeg-7.1.6.tar.xz > audit/signature.log
+          grep -F 'VALIDSIG FCF986EA15E6E293A5644F10B4322F04D67658D8 ' audit/signature.log
+          mv ffmpeg-7.1.6.tar.xz* audit/
+          tar -xf audit/ffmpeg-7.1.6.tar.xz
+          cd ffmpeg-7.1.6
+          ./configure --disable-autodetect --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-network --disable-x86asm --disable-shared --enable-static --disable-avdevice --disable-postproc > ../audit/configure.log
+          make -j2 ffmpeg > ../audit/build.log 2>&1
+          cp ffmpeg COPYING.LGPLv2.1 ../audit/
+          cd ../audit
+          ./ffmpeg -version > version.txt
+          ldd ./ffmpeg > ldd.txt
+          getconf GNU_LIBC_VERSION > glibc.txt
+          ./ffmpeg -v error -f lavfi -i sine=frequency=440:duration=1 -c:a pcm_s16le tone.wav
+          ./ffmpeg -v error -i tone.wav -ar 16000 -ac 1 -f s16le tone.pcm
+          test "$(wc -c < tone.pcm)" -eq 32000
+          sha256sum ffmpeg ffmpeg-7.1.6.tar.xz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ffmpeg716-source-candidate
+          path: audit/
+          retention-days: 3
