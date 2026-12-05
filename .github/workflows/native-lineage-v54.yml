@@ -21,10 +21,13 @@ jobs:
           cat depends/install_openjpeg.sh || true
           find depends -iname '*jpeg*' -print
           cd ..
-          git clone --filter=blob:none --no-checkout --single-branch --branch v3.12.0 https://github.com/uxlfoundation/oneDNN.git onednn
-          cd onednn
-          git fetch --no-tags origin refs/tags/v3.11.2:refs/tags/v3.11.2
-          git rev-parse HEAD
-          git rev-parse v3.11.2
-          git cat-file -t 80afa71049cd69a3df32adcccb623b12cd7baa22 || git fetch origin 80afa71049cd69a3df32adcccb623b12cd7baa22
-          if git merge-base --is-ancestor v3.11.2 80afa71049cd69a3df32adcccb623b12cd7baa22; then echo ANCESTRY=YES; else echo ANCESTRY=UNPROVEN; fi
+          python - <<'PY2'
+          import json,urllib.request
+          base='https://api.github.com/repos/uxlfoundation/oneDNN'
+          sha='80afa71049cd69a3df32adcccb623b12cd7baa22'
+          for path in ['/commits/'+sha,'/compare/v3.11.2...'+sha]:
+              try:
+                  with urllib.request.urlopen(base+path,timeout=30) as r: data=json.load(r)
+                  print(path, {k:data.get(k) for k in ['sha','status','ahead_by','behind_by','total_commits']})
+              except Exception as e: print(path,type(e).__name__,str(e))
+          PY2
