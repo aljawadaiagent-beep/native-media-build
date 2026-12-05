@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dnf install -y gcc gcc-c++ make binutils tar xz curl-minimal gnupg2 perl pkgconf-pkg-config
+          dnf install -y gcc gcc-c++ make binutils tar xz curl-minimal perl pkgconf-pkg-config
           mkdir -p audit
           curl -fsSLO https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
           curl -fsSLO https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz.asc
@@ -28,7 +28,7 @@ jobs:
           tar -xf audit/ffmpeg-7.1.6.tar.xz
           cd ffmpeg-7.1.6
           ./configure --disable-autodetect --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-network --disable-x86asm --disable-shared --enable-static --disable-avdevice --disable-postproc > ../audit/configure.log
-          make -j2 ffmpeg > ../audit/build.log 2>&1
+          make -j4 ffmpeg > ../audit/build.log 2>&1
           cp ffmpeg COPYING.LGPLv2.1 ../audit/
           cd ../audit
           ./ffmpeg -version > version.txt
