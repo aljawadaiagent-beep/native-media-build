@@ -1,0 +1,56 @@
+name: Packaging security candidate V54
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: [.github/workflows/packaging-security-v54.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify public wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          python - <<'PY'
+          import urllib.request,json,hashlib,pathlib,zipfile,email
+          out=pathlib.Path('audit')
+          inventory=[]
+          for name,version in [('setuptools','84.1.0'),('wheel','0.46.2'),('jaraco.context','6.1.0')]:
+              with urllib.request.urlopen(f'https://pypi.org/pypi/{name}/{version}/json',timeout=30) as r: meta=json.load(r)
+              wheel=next(x for x in meta['urls'] if x['filename'].endswith('py3-none-any.whl'))
+              with urllib.request.urlopen(wheel['url'],timeout=60) as r: data=r.read()
+              assert hashlib.sha256(data).hexdigest()==wheel['digests']['sha256']
+              p=out/wheel['filename']; p.write_bytes(data)
+              with zipfile.ZipFile(p) as z:
+                  for member in z.namelist():
+                      if member.endswith('.dist-info/METADATA'):
+                          m=email.message_from_bytes(z.read(member))
+                          inventory.append({'wheel':p.name,'path':member,'name':m['Name'],'version':m['Version'],'requires':m.get_all('Requires-Dist',[])})
+              (out/(name+'-source.json')).write_text(json.dumps(wheel,indent=2))
+          (out/'inventory.json').write_text(json.dumps(inventory,indent=2))
+          queries=[{'package':{'ecosystem':'PyPI','name':x['name']},'version':x['version']} for x in inventory]
+          req=urllib.request.Request('https://api.osv.dev/v1/querybatch',data=json.dumps({'queries':queries}).encode(),headers={'Content-Type':'application/json'})
+          with urllib.request.urlopen(req,timeout=60) as r: result=json.load(r)
+          assert len(result['results'])==len(queries)
+          (out/'osv.json').write_text(json.dumps({'queries':queries,'results':result['results']},indent=2))
+          PY
+      - name: Test isolated packaging candidate
+        run: |
+          set -euo pipefail
+          python -m venv candidate
+          candidate/bin/python -m pip install --no-index --no-deps audit/setuptools-*.whl audit/wheel-*.whl
+          candidate/bin/python -c "import setuptools,wheel; print(setuptools.__version__,wheel.__version__)" | tee audit/smoke.log
+          candidate/bin/python -m pip check | tee -a audit/smoke.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packaging-security-candidate
+          path: audit/
+          retention-days: 3
