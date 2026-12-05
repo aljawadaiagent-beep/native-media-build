@@ -1,0 +1,30 @@
+name: Native upstream advisory lookup
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: [.github/workflows/native-sbom-audit-v54.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query public OSV upstream component versions
+        run: |
+          python - <<'PY'
+          import json,urllib.request
+          versions={'freetype':'2.14.3','fribidi':'1.0.17','harfbuzz':'14.5.0','libavif':'1.4.2','libimagequant':'4.4.1','libjpeg-turbo':'3.2.0','libtiff':'4.7.2','libwebp':'1.6.0','libxcb':'1.17.0','lcms':'2.19.1','openjpeg':'2.5.4','zlib':'2.3.3','raqm':'0.11.0','ffmpeg':'7.1.6','onednn':'3.12.0'}
+          queries=[{'package':{'ecosystem':'OSS-Fuzz','name':n},'version':v} for n,v in versions.items()]
+          req=urllib.request.Request('https://api.osv.dev/v1/querybatch',data=json.dumps({'queries':queries}).encode(),headers={'Content-Type':'application/json'})
+          with urllib.request.urlopen(req,timeout=45) as r: result=json.load(r)
+          assert len(result['results'])==len(queries)
+          rows=[{'query':q,'result':r} for q,r in zip(queries,result['results'])]
+          print(json.dumps(rows,indent=2))
+          with open('native-osv.json','w') as f:json.dump(rows,f,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-osv-query
+          path: native-osv.json
+          retention-days: 1
