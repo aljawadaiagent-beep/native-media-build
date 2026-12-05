@@ -1,0 +1,41 @@
+name: PyTorch OpenBLAS candidate
+on:
+  push:
+    branches: [pytorch-openblas-candidate]
+    paths: ['.github/workflows/pytorch-openblas.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      BLAS: OpenBLAS
+      USE_MKL: '0'
+      USE_MKLDNN: '0'
+      USE_CUDA: '0'
+      USE_ROCM: '0'
+      BUILD_TEST: '0'
+      MAX_JOBS: '2'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev ninja-build cmake
+          git clone --recursive --depth 1 --branch v2.13.0 https://github.com/pytorch/pytorch.git source
+          cd source
+          git rev-parse HEAD
+          python -m pip install -r requirements.txt
+          python -m pip wheel --no-build-isolation --no-deps . -w ../wheel
+      - run: |
+          python -m pip install wheel/*.whl
+          python -c "import torch; print(torch.__config__.show()); assert not torch.backends.mkl.is_available(); assert not torch.backends.mkldnn.is_available(); assert torch.mm(torch.eye(2),torch.eye(2)).equal(torch.eye(2))"
+          sha256sum wheel/*.whl > wheel/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pytorch-openblas-candidate
+          path: wheel/
+          retention-days: 1
