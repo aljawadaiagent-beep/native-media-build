@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dnf install -y gcc gcc-c++ make binutils tar xz curl-minimal perl pkgconf-pkg-config
+          dnf install -y --allowerasing gnupg2 gcc gcc-c++ make binutils tar xz curl-minimal perl pkgconf-pkg-config
           mkdir -p audit
           curl -fsSLO https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
           curl -fsSLO https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz.asc
