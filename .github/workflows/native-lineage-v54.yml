@@ -1,0 +1,30 @@
+name: Native public source lineage
+on:
+  push:
+    branches: [security-audit-v54-public-deps]
+    paths: [.github/workflows/native-lineage-v54.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public release sources
+        shell: bash
+        run: |
+          set -u
+          git clone --depth 1 --branch 13.0.0 https://github.com/python-pillow/Pillow.git pillow
+          cd pillow
+          git rev-parse HEAD
+          git grep -n -i -E '91d08b11|76b7feab|openjpeg.*patch|jpeg.*patch' -- depends .github winbuild || true
+          cat depends/install_openjpeg.sh || true
+          find depends -iname '*jpeg*' -print
+          cd ..
+          git clone --filter=blob:none --no-checkout --single-branch --branch v3.12.0 https://github.com/uxlfoundation/oneDNN.git onednn
+          cd onednn
+          git fetch --no-tags origin refs/tags/v3.11.2:refs/tags/v3.11.2
+          git rev-parse HEAD
+          git rev-parse v3.11.2
+          git cat-file -t 80afa71049cd69a3df32adcccb623b12cd7baa22 || git fetch origin 80afa71049cd69a3df32adcccb623b12cd7baa22
+          if git merge-base --is-ancestor v3.11.2 80afa71049cd69a3df32adcccb623b12cd7baa22; then echo ANCESTRY=YES; else echo ANCESTRY=UNPROVEN; fi
