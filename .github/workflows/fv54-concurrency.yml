@@ -1,0 +1,45 @@
+name: Isolated PostgreSQL concurrency probe
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-concurrency.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: testonly
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: testonly
+      PGDATABASE: postgres
+    steps:
+      - name: Test synthetic rate limiter with independent connections
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import subprocess, concurrent.futures
+          def sql(q):
+              return subprocess.check_output(['psql','-XAt','-v','ON_ERROR_STOP=1','-c',q],text=True).strip()
+          sql("""create table rate_test(uid int primary key,n int not null);
+          create function take_slot(u int) returns boolean language plpgsql as $$ declare n_out int; begin
+          perform pg_advisory_xact_lock(u);
+          insert into rate_test as r values(u,1) on conflict(uid) do update set n=r.n+1 where r.n<6 returning n into n_out;
+          return n_out is not null; end $$;""")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
+              results=list(pool.map(lambda u: (u,sql(f'select take_slot({u})')), [1]*100+[2]*100))
+          for u in (1,2):
+              accepted=sum(v=='t' for k,v in results if k==u)
+              print(f'Account {u}: accepted={accepted}, rejected={100-accepted}')
+              assert accepted==6
+          assert sql('select sum(n) from rate_test')=='12'
+          print('PASS synthetic concurrent atomic counter and account isolation')
+          PY
