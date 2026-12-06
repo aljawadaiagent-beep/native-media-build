@@ -1,0 +1,28 @@
+name: Build patched JPEG candidate
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-jpeg-build.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          git clone https://github.com/libjpeg-turbo/libjpeg-turbo.git jpeg
+          git -C jpeg checkout --detach 76b7feab363d547e06151c8a8aa0ca72ade0594a
+          test "$(git -C jpeg rev-parse HEAD)" = 76b7feab363d547e06151c8a8aa0ca72ade0594a
+          cmake -S jpeg -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/candidate" -DWITH_SIMD=OFF -DENABLE_SHARED=ON -DENABLE_STATIC=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure -j2
+          cmake --install build
+          (cd candidate && find . -type f -print0 | sort -z | xargs -0 sha256sum) > SHA256SUMS
+          tar -czf jpeg-fixed.tar.gz candidate SHA256SUMS
+          sha256sum jpeg-fixed.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jpeg-fixed-candidate
+          path: jpeg-fixed.tar.gz
+          retention-days: 7
