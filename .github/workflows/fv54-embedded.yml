@@ -1,0 +1,37 @@
+name: Embedded native library audit
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-embedded.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47568649529
+          artifact-ids: 15958201898
+          path: wheel
+      - run: |
+          python - <<'PY'
+          import pathlib,zipfile
+          wheels=list(pathlib.Path('wheel').rglob('*.whl'))
+          assert wheels
+          for w in wheels:
+              with zipfile.ZipFile(w) as z: z.extractall('audit-wheel')
+          PY
+          find audit-wheel -name 'libtorch_cpu.so' -print | tee cpu.txt
+          test -s cpu.txt
+          while read -r f; do
+            nm -a "$f" > symbols.txt 2> nm-errors.txt || true
+            wc -l symbols.txt
+            cat nm-errors.txt
+            grep -Ei ' (dnnl_|mkldnn_|mkl_serv_|mkl_blas_|mkl_sparse_)' symbols.txt | head -80 || true
+            strings "$f" | grep -Ei 'Intel\(R\) oneAPI Math Kernel Library|oneDNN v[0-9]|Intel\(R\) MKL Version' | head -80 || true
+          done < cpu.txt
+          echo 'Evidence collection only: absence of symbols is not proof of absence of embedded code'
