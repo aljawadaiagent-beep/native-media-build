@@ -1,0 +1,70 @@
+name: Portable JPEG QR consumers
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-jpeg-portable.yml']
+permissions:
+  contents: read
+jobs:
+  consumers:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libz-dev libpng-dev libtiff-dev libwebp-dev libopenjp2-7-dev libfreetype6-dev liblcms2-dev
+          python -m pip install numpy==2.2.6 wheel setuptools
+          git clone https://github.com/libjpeg-turbo/libjpeg-turbo.git jpeg
+          git -C jpeg checkout --detach 76b7feab363d547e06151c8a8aa0ca72ade0594a
+          cmake -S jpeg -B jb -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-ffp-contract=off -DWITH_SIMD=OFF -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build jb -j2
+          ctest --test-dir jb --output-on-failure -j2
+          cmake --install jb
+          cmake -S jpeg -B jb8 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-ffp-contract=off -DWITH_SIMD=OFF -DWITH_JPEG8=ON -DCMAKE_INSTALL_PREFIX="$PWD/prefix8"
+          cmake --build jb8 -j2
+          ctest --test-dir jb8 --output-on-failure -j2
+          cmake --install jb8
+          export LD_LIBRARY_PATH="$PWD/prefix/lib:$PWD/prefix/lib64:$PWD/prefix8/lib:$PWD/prefix8/lib64"
+          export CFLAGS="-I$PWD/prefix/include"
+          export LDFLAGS="-L$PWD/prefix/lib -L$PWD/prefix/lib64"
+          git clone --branch 13.0.0 --depth 1 https://github.com/python-pillow/Pillow.git pillow
+          python -m pip wheel ./pillow --no-deps -w wheels -C jpeg=enable
+          python -m pip install wheels/*.whl
+          git clone --branch 4.13.0 --depth 1 https://github.com/opencv/opencv.git opencv
+          JLIB=$(find "$PWD/prefix" -name libjpeg.so | head -1)
+          cmake -S opencv -B ob -DCMAKE_BUILD_TYPE=Release -DBUILD_LIST=core,imgproc,imgcodecs,objdetect,python3 -DBUILD_TIFF=ON -DBUILD_OPENEXR=ON -DBUILD_ZLIB=ON -DBUILD_PNG=ON -DBUILD_WEBP=ON -DBUILD_JPEG=OFF -DWITH_JPEG=ON -DJPEG_LIBRARY="$JLIB" -DJPEG_INCLUDE_DIR="$PWD/prefix/include" -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_IPP=OFF -DWITH_OPENCL=OFF -DWITH_FFMPEG=OFF -DWITH_GTK=OFF -DPYTHON3_EXECUTABLE="$(which python)" -DCMAKE_INSTALL_PREFIX="$PWD/oc"
+          cmake --build ob -j2
+          cmake --install ob
+          export PYTHONPATH="$(find "$PWD/oc" -type d -name cv2 | head -1 | xargs dirname)"
+          python - <<'PY'
+          import cv2, PIL, numpy as np
+          assert hasattr(cv2,'QRCodeDetector')
+          qr=cv2.QRCodeEncoder_create().encode('https://example.com')
+          qr=cv2.copyMakeBorder(qr,4,4,4,4,cv2.BORDER_CONSTANT,value=255)
+          qr=cv2.resize(qr,None,fx=8,fy=8,interpolation=cv2.INTER_NEAREST)
+          assert cv2.QRCodeDetector().detectAndDecode(qr)[0]=='https://example.com'
+          from PIL import Image
+          import io
+          a=np.full((64,64,3),127,dtype=np.uint8)
+          b=io.BytesIO()
+          Image.fromarray(a).save(b,format='JPEG')
+          assert np.asarray(Image.open(b)).shape==a.shape
+          assert cv2.imdecode(np.frombuffer(b.getvalue(),np.uint8),1).shape==a.shape
+          ok, enc=cv2.imencode('.jpg',a)
+          assert ok and Image.open(io.BytesIO(enc.tobytes())).size==(64,64)
+          maps=open('/proc/self/maps').read()
+          lines=[x for x in maps.splitlines() if 'libjpeg' in x.lower()]
+          print('\n'.join(lines))
+          assert lines and all('/prefix/' in x or '/prefix8/' in x for x in lines), lines
+          print('PASS',PIL.__version__,cv2.__version__)
+          PY
+          tar -czf consumers.tar.gz prefix prefix8 wheels oc
+          sha256sum consumers.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jpeg-consumers-portable
+          path: consumers.tar.gz
+          retention-days: 7
