@@ -1,0 +1,35 @@
+name: CPU wheel security audit
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-security.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47568649529
+          artifact-ids: 15958201898
+          path: wheel
+      - run: |
+          python - <<'PY'
+          import pathlib,zipfile
+          wheels=list(pathlib.Path('wheel').rglob('*.whl'))
+          assert wheels, 'wheel missing'
+          for w in wheels:
+              with zipfile.ZipFile(w) as z:
+                  for n in z.namelist():
+                      if n.endswith('.so') or '.so.' in n:
+                          print(n)
+                          assert not any(x in n.lower() for x in ('libmkl','libdnnl','libmkldnn'))
+                  z.extractall('audit-wheel')
+          PY
+          find audit-wheel -name '*.so*' -type f -exec sh -c 'echo "$1"; readelf -d "$1" | grep NEEDED || true' sh {} \; | tee dependencies.txt
+          if grep -Ei 'NEEDED.*(libmkl|libdnnl|libmkldnn)' dependencies.txt; then exit 1; fi
+          echo 'PASS no direct MKL or oneDNN shared-library dependencies; embedded code not assessed'
