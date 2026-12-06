@@ -1,0 +1,77 @@
+name: Full limiter SQL acceptance
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-full-limiter.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: testonly
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: testonly
+      PGDATABASE: postgres
+    steps:
+      - shell: bash
+        run: |
+          python3 - <<'PY'
+          import subprocess, concurrent.futures
+          def sql(q):
+              return subprocess.check_output(['psql','-XAtq','-v','ON_ERROR_STOP=1','-c',q],text=True).strip()
+          sql("""create role anon; create role authenticated; create schema auth;
+          create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('test.uid',true),'')::uuid $$;
+          create function auth.jwt() returns jsonb language sql as $$ select coalesce(nullif(current_setting('test.jwt',true),''),'{}')::jsonb $$;
+          create schema if not exists fv_private;
+          revoke all on schema fv_private from public, anon, authenticated;
+          create table if not exists fv_private.extract_rate (
+           uid uuid primary key, day_key date not null, minute_key timestamptz not null,
+           daily_count integer not null, minute_count integer not null
+          );
+          alter table fv_private.extract_rate enable row level security;
+          create or replace function public.fv54_extract_limit() returns jsonb
+          language plpgsql security definer set search_path = '' as $$
+          declare u uuid := auth.uid(); t timestamptz;
+           d date; m timestamptz; n integer;
+          begin
+           if u is null or coalesce(auth.jwt()->>'is_anonymous','false') = 'true' then
+            return jsonb_build_object('allowed',false);
+           end if;
+           perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('fv54_extract:' || u::text, 0));
+           t := clock_timestamp();
+           d := (t at time zone 'UTC')::date;
+           m := date_trunc('minute',t);
+           insert into fv_private.extract_rate as r values(u,d,m,1,1)
+           on conflict(uid) do update set day_key=d, minute_key=m,
+           daily_count=case when r.day_key=d then r.daily_count+1 else 1 end,
+           minute_count=case when r.minute_key=m then r.minute_count+1 else 1 end
+           where (r.day_key<>d or r.daily_count<30) and (r.minute_key<>m or r.minute_count<6)
+           returning daily_count into n;
+           return jsonb_build_object('allowed',n is not null);
+          end; $$;
+          revoke all on function public.fv54_extract_limit() from public, anon;
+          grant execute on function public.fv54_extract_limit() to authenticated;""")
+          import time
+          if time.time()%60>45: time.sleep(61-time.time()%60)
+          def call(i):
+              return sql(f"set role authenticated; set test.uid='00000000-0000-4000-8000-{i:012d}'; select fv54_extract_limit()->>'allowed'")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=24) as p:
+              r=list(p.map(call,[1,2]*100))
+          assert r[::2].count('true')==6 and r[1::2].count('true')==6, r
+          assert sql("set role authenticated; select fv54_extract_limit()->>'allowed'")=='false'
+          assert sql("""set role authenticated; set test.uid='00000000-0000-4000-8000-000000000003'; set test.jwt='{"is_anonymous":true}'; select fv54_extract_limit()->>'allowed'""")=='false'
+          assert sql("select has_function_privilege('anon','public.fv54_extract_limit()','execute')")=='f'
+          assert sql("select has_schema_privilege('authenticated','fv_private','usage')")=='f'
+          sql("update fv_private.extract_rate set daily_count=30, minute_key=minute_key-interval '1 minute'")
+          assert call(1)=='false'
+          print('PASS full candidate SQL: 200 requests, 12 accepted, 188 rejected; daily cap, anonymous denial, schema isolation')
+          PY
