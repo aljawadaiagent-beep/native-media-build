@@ -1,0 +1,22 @@
+name: JPEG upstream security verification
+on:
+  push:
+    branches: [fv54-concurrency-test]
+    paths: ['.github/workflows/fv54-jpeg.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          curl --fail --silent --show-error --retry 2 https://api.osv.dev/v1/vulns/OSV-2026-1068 -o advisory.json
+          python - <<'PY'
+          import json
+          a=json.load(open('advisory.json'))
+          print(a['id'],a.get('summary'))
+          for p in a.get('affected',[]):
+              print(p.get('package'),p.get('ranges'))
+          print(a.get('references'))
+          PY
