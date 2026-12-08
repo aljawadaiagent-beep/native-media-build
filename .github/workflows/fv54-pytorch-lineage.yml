@@ -1,0 +1,43 @@
+name: FV54 PyTorch fix lineage
+on:
+  push:
+    paths:
+      - .github/workflows/fv54-pytorch-lineage.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source ancestry
+        run: |
+          python - <<'PY'
+          import json,urllib.request
+          url='https://api.github.com/repos/pytorch/pytorch/compare/b90c949...cf30153'
+          with urllib.request.urlopen(url,timeout=60) as r: d=json.load(r)
+          print(d['status'],d['ahead_by'],d['behind_by'],d['merge_base_commit']['sha'])
+          assert d['status'] in ('ahead','identical'), 'Fix ancestry not established'
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47568649529
+          github-token: ${{ github.token }}
+          path: wheel
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas0 libgfortran5
+          python -m pip install setuptools==84.2.1 numpy==2.2.6
+          python -m pip install "$(find wheel -name '*.whl' | head -1)"
+          python - <<'PY'
+          import torch,numpy
+          assert not torch.backends.mkl.is_available()
+          assert not torch.backends.mkldnn.is_available()
+          assert torch.equal(torch.eye(3) @ torch.eye(3),torch.eye(3))
+          assert torch.from_numpy(numpy.ones(3)).sum().item()==3
+          print('PASS wheel runtime',torch.__version__,torch.version.git_version)
+          assert torch.version.git_version.startswith('cf30153')
+          PY
