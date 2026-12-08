@@ -1,0 +1,44 @@
+name: FV54 advisory remediation
+on:
+  push:
+    paths:
+      - .github/workflows/fv54-osv-remediation.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python - <<'PY'
+          import json, urllib.request
+          ids=['GHSA-h35f-9h28-mq5c','GHSA-xmj3-9gf7-h52w','PYSEC-2026-3447','GHSA-rrmf-rvhw-rf47']
+          report=[]
+          for i in ids:
+              with urllib.request.urlopen('https://api.osv.dev/v1/vulns/'+i,timeout=60) as r: report.append(json.load(r))
+          print(json.dumps(report,indent=2))
+          with open('advisories.json','w') as f: json.dump(report,f,indent=2)
+          PY
+      - run: |
+          python -m pip install --upgrade setuptools
+          python - <<'PY'
+          import importlib.metadata as m,json,urllib.request
+          v=m.version('setuptools')
+          q={'package':{'ecosystem':'PyPI','name':'setuptools'},'version':v}
+          req=urllib.request.Request('https://api.osv.dev/v1/query',data=json.dumps(q).encode(),headers={'Content-Type':'application/json'})
+          with urllib.request.urlopen(req,timeout=60) as r: result=json.load(r)
+          print(v,json.dumps(result))
+          with open('setuptools-result.json','w') as f: json.dump({'version':v,'result':result},f)
+          assert not result.get('vulns'), 'Candidate still flagged'
+          import setuptools
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fv54-remediation-evidence
+          path: |
+            advisories.json
+            setuptools-result.json
