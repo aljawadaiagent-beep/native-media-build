@@ -1,0 +1,30 @@
+name: FV54 direct patch verification
+on:
+  push:
+    paths:
+      - .github/workflows/fv54-patch-check.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git init source
+          cd source
+          git remote add origin https://github.com/pytorch/pytorch.git
+          git fetch --depth=1 origin refs/tags/v2.13.0
+          git checkout FETCH_HEAD
+          curl -fsSL https://github.com/pytorch/pytorch/commit/b90c94991cdf8b87c8f7439f79518e0ef2c4ca4f.patch -o /tmp/security.patch
+          git apply --reverse --check /tmp/security.patch
+          echo 'PASS official release contains patch'
+          git fetch --depth=1 origin cf30153 || git fetch --depth=1 origin refs/tags/v2.13.0
+          git checkout FETCH_HEAD
+          git rev-parse HEAD
+          if git rev-parse HEAD | grep -q '^cf30153'; then
+            git apply --reverse --check /tmp/security.patch
+            echo 'PASS exact candidate contains patch'
+          else
+            echo 'Exact candidate not retrieved'
+            exit 1
+          fi
