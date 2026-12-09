@@ -1,0 +1,52 @@
+name: FV54 OpenBLAS and source security verification
+on:
+  push:
+    paths:
+      - .github/workflows/fv54-openblas-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: fv54-stable-torch-openblas
+          run-id: 48152033381
+          github-token: ${{ github.token }}
+          path: candidate
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev libgfortran5
+          cd candidate
+          sha256sum -c SHA256SUMS
+          cd ..
+          mkdir -p native
+          cp -L "$(ldconfig -p | awk '/libopenblas.so.0 / {print $NF; exit}')" native/libopenblas.so.0
+          dpkg-query -W 'libopenblas*' 'libgfortran*' | tee native-packages.txt
+          ldd native/libopenblas.so.0 | tee native-dependencies.txt
+          python -m pip install candidate/torch-src/dist/*.whl numpy==2.2.6
+          LD_LIBRARY_PATH="$PWD/native:$LD_LIBRARY_PATH" OPENBLAS_NUM_THREADS=1 python - <<'PY'
+          import torch
+          assert not torch.backends.mkl.is_available()
+          assert not torch.backends.mkldnn.is_available()
+          assert torch.equal(torch.eye(3) @ torch.eye(3), torch.eye(3))
+          maps=open('/proc/self/maps').read()
+          assert '/native/libopenblas.so.0' in maps
+          print(torch.version.git_version)
+          PY
+          curl -fsSL https://api.osv.dev/v1/vulns/GHSA-rrmf-rvhw-rf47 > torch-advisory.json
+          python -m json.tool torch-advisory.json
+          sha256sum native/* > native-SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fv54-openblas-audit-candidate
+          path: |
+            native/
+            native-*.txt
+            native-SHA256SUMS
+            torch-advisory.json
