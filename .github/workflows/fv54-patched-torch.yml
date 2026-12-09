@@ -1,0 +1,56 @@
+name: FV54 upstream security patched PyTorch
+on:
+  push:
+    paths:
+      - .github/workflows/fv54-patched-torch.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev libgfortran5 ninja-build cmake
+          git clone --depth 1 --branch v2.13.0 --recurse-submodules --shallow-submodules https://github.com/pytorch/pytorch.git torch-src
+          cd torch-src
+          test "$(git rev-parse HEAD)" = cf30153c4c131c8164ee7798e5022d810682e2cb
+          curl -fsSL https://github.com/pytorch/pytorch/commit/b90c94991cdf8b87c8f7439f79518e0ef2c4ca4f.patch -o /tmp/security.patch
+          git apply --check /tmp/security.patch
+          git apply /tmp/security.patch
+          git diff --check
+          grep -n parseTypeHintFromExpr torch/csrc/jit/frontend/ir_emitter.cpp
+          git diff > ../applied-security.patch
+          python -m pip install setuptools==84.2.1 wheel numpy==2.2.6 pyyaml typing_extensions sympy==1.14.0 packaging ninja cmake six==1.17.0
+          python -c 'import six; print(six.__version__)'
+          export BLAS=OpenBLAS USE_MKL=0 USE_MKLDNN=0 USE_CUDA=0 USE_ROCM=0 USE_DISTRIBUTED=0 BUILD_TEST=0 MAX_JOBS=2
+          export PYTORCH_BUILD_VERSION=2.13.0 PYTORCH_BUILD_NUMBER=1
+          python setup.py bdist_wheel
+      - run: |
+          python -m pip install torch-src/dist/*.whl
+          python - <<'PY'
+          import torch, numpy, json, urllib.request
+          assert torch.__version__ == '2.13.0'
+          assert not torch.backends.mkl.is_available()
+          assert not torch.backends.mkldnn.is_available()
+          assert torch.equal(torch.eye(3) @ torch.eye(3),torch.eye(3))
+          assert torch.from_numpy(numpy.ones(3)).sum().item()==3
+          print(torch.__version__,torch.version.git_version)
+          q={'package':{'ecosystem':'PyPI','name':'torch'},'version':torch.__version__}
+          req=urllib.request.Request('https://api.osv.dev/v1/query',data=json.dumps(q).encode(),headers={'Content-Type':'application/json'})
+          with urllib.request.urlopen(req,timeout=60) as r: result=json.load(r)
+          print(result)
+          assert not result.get('vulns')
+          PY
+          sha256sum torch-src/dist/*.whl > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fv54-patched-torch-openblas
+          path: |
+            torch-src/dist/*.whl
+            SHA256SUMS
+            applied-security.patch
